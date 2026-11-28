@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { OnboardingData, Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair } from '../../types/onboarding';
+import { OnboardingData, Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair, VoiceReference } from '../../types/onboarding';
 import ScreenTerms from './ScreenTerms';
 import AuthScreen from './AuthScreen';
 import ScreenIntroVideo from './ScreenIntroVideo';
 import WelcomeTransition from './WelcomeTransition';
 import ScreenRole from './ScreenRole';
+import ScreenVoiceReference from './ScreenVoiceReference';
 import ScreenExperience from './ScreenExperience';
 import ScreenGoals from './ScreenGoals';
 import ScreenVoiceBarriers from './ScreenVoiceBarriers';
@@ -20,7 +21,7 @@ interface Props {
   initialData?: { firstName?: string; lastName?: string };
 }
 
-const PROFILE_STEPS = 7; // steps 4–10
+const PROFILE_STEPS = 8; // steps 4–11
 
 export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = false, initialData }: Props) {
   const [step, setStep] = useState(skipAuth ? 4 : 1);
@@ -42,6 +43,7 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
     symptoms: [],
     voiceBarrier: null,
     habitPairs: [],
+    voiceReference: null,
   });
 
   const next = () => setStep(s => s + 1);
@@ -81,6 +83,18 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
     }
     if (step === 5) {
       return (
+        <ScreenVoiceReference
+          value={data.voiceReference}
+          onChange={(voiceReference: VoiceReference | null) => setData(d => ({ ...d, voiceReference }))}
+          onNext={next}
+          onBack={back}
+          step={profileStep}
+          totalSteps={PROFILE_STEPS}
+        />
+      );
+    }
+    if (step === 6) {
+      return (
         <ScreenExperience
           value={data.experienceLevel}
           onChange={(experienceLevel: ExperienceLevel) => setData(d => ({ ...d, experienceLevel }))}
@@ -91,7 +105,7 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
         />
       );
     }
-    if (step === 6) {
+    if (step === 7) {
       return (
         <ScreenVoiceTraits
           desiredTraits={data.desiredVoiceTraits}
@@ -105,7 +119,7 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
         />
       );
     }
-    if (step === 7) {
+    if (step === 8) {
       return (
         <ScreenGoals
           value={data.goals}
@@ -117,7 +131,7 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
         />
       );
     }
-    if (step === 8) {
+    if (step === 9) {
       return (
         <ScreenVoiceBarriers
           value={data.voiceBarrier}
@@ -129,7 +143,7 @@ export default function OnboardingFlow({ onComplete, onExitAuth, skipAuth = fals
         />
       );
     }
-    if (step === 9) {
+    if (step === 10) {
       return (
         <ScreenHabits
           value={data.habitPairs}

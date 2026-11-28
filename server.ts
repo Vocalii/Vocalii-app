@@ -771,6 +771,8 @@ app.post('/api/voice-acoustics', express.raw({ type: '*/*', limit: '15mb' }), as
     formData.append('expected_text', String(req.query.expectedText ?? ''));
     formData.append('prompt_id', String(req.query.promptId ?? ''));
     formData.append('reference_profile', String(req.query.referenceProfile ?? 'personal'));
+    const voiceReference = String(req.query.voiceReference ?? '');
+    if (voiceReference) formData.append('voice_reference', voiceReference);
     formData.append('consent_to_store_audio', 'false');
     formData.append('file', new Blob([audioBuffer], { type: contentType }), `audio.${ext}`);
 
@@ -1087,7 +1089,8 @@ async function analyzeWithHume(audio: Buffer): Promise<HumeWindow[] | null> {
       console.error('[hume] no usable windows in response:', JSON.stringify(data).slice(0, 1000));
       return null;
     }
-    console.log('[hume] received', windows.length, 'windows, sample keys:', Object.keys(windows[0]).slice(0, 10));
+    const allKeys = [...new Set(windows.flatMap(w => Object.keys(w)))].sort();
+    console.log('[hume] received', windows.length, 'windows,', allKeys.length, 'distinct labels:', allKeys.join(', '));
     return windows;
   } catch (err) {
     console.error('[hume] analyzeWithHume error:', err);

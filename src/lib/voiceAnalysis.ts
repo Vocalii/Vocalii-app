@@ -160,6 +160,93 @@ export function calibrateInputGain(analyser: AnalyserNode, durationMs = 400): Pr
   });
 }
 
+// ─── Reference-tone calibration (per-session only, see VoiceAnalyzerPage) ──────────────────────
+// Plays a fixed, known 1000Hz tone through the device speaker while sampling the mic, so a
+// session's loudness readings can be displayed as an approximate "Estimated ~X dB SPL" figure
+// instead of a raw, meaningless-to-most-people dBFS number. This is never a real acoustic
+// calibration (no physical SPL meter, no calibrated speaker output) — see estimateSplDb.
+export const REFERENCE_TONE_HZ = 1000;
+// Fixed Web Audio GainNode value the tone is played at — documented here rather than read from
+// device volume (which the browser can't see), so the resulting offset is reproducible.
+export const REFERENCE_TONE_GAIN = 0.15;
+// This tone's output level restated in the same dBFS-equivalent terms as the mic reading below,
+// purely so the two can be subtracted (20*log10(0.15) ≈ -16.5).
+const REFERENCE_TONE_OUTPUT_DBFS = 20 * Math.log10(REFERENCE_TONE_GAIN);
+export const REFERENCE_TONE_DURATION_MS = 2500;
+// Above this fraction of frames reading near full-scale during the tone, the mic input is treated
+// as clipped rather than a usable calibration reading.
+const TONE_CLIPPING_FRAME_RATIO = 0.1;
+
+export interface ToneCalibrationResult {
+  ok: boolean;
+  /** dB to add to a later recording's dBFS reading — see estimateSplDb. 0 when !ok. */
+  offsetDb: number;
+  reason?: 'silent' | 'clipping';
+}
+
+// Call once per session, right as the mic/AudioContext are first set up — plays the reference
+// tone through ctx.destination while reading the same analyser the rest of the recording flow
+// already listens to the mic through. Resolves once the tone has finished playing.
+export function playReferenceToneAndCalibrate(
+  ctx: AudioContext,
+  analyser: AnalyserNode,
+  durationMs = REFERENCE_TONE_DURATION_MS
+): Promise<ToneCalibrationResult> {
+  return new Promise(resolve => {
+    const oscillator = ctx.createOscillator();
+    oscillator.type = 'sine';
+    oscillator.frequency.value = REFERENCE_TONE_HZ;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = REFERENCE_TONE_GAIN;
+    oscillator.connect(gainNode);
+    gainNode.connect(ctx.destination);
+
+    const buffer = new Float32Array(analyser.fftSize);
+    const samples: number[] = [];
+    let clippedFrames = 0;
+    const start = performance.now();
+
+    oscillator.start();
+    const poll = () => {
+      analyser.getFloatTimeDomainData(buffer);
+      let peak = 0;
+      for (let i = 0; i < buffer.length; i++) peak = Math.max(peak, Math.abs(buffer[i]));
+      if (peak >= 0.999) clippedFrames++;
+      samples.push(measureFrameRms(buffer));
+      if (performance.now() - start < durationMs) {
+        requestAnimationFrame(poll);
+        return;
+      }
+      oscillator.stop();
+      oscillator.disconnect();
+      gainNode.disconnect();
+
+      if (samples.length > 0 && clippedFrames / samples.length > TONE_CLIPPING_FRAME_RATIO) {
+        resolve({ ok: false, offsetDb: 0, reason: 'clipping' });
+        return;
+      }
+      const micRms = median(samples.length > 0 ? samples : [0]);
+      if (micRms < SILENCE_RMS_THRESHOLD) {
+        resolve({ ok: false, offsetDb: 0, reason: 'silent' });
+        return;
+      }
+      const micDbfs = 20 * Math.log10(micRms);
+      resolve({ ok: true, offsetDb: REFERENCE_TONE_OUTPUT_DBFS - micDbfs });
+    };
+    requestAnimationFrame(poll);
+  });
+}
+
+// No physical SPL meter or calibrated speaker output exists in a browser — this fixed anchor just
+// maps the calibration-adjusted dBFS number onto a human-familiar SPL-like range (so a typical
+// comfortable speaking loudness lands near 60-75), purely for display. Never shown without the
+// "Estimated" label — see VoiceFunctionSection.
+const SPL_DISPLAY_ANCHOR_DB = 94;
+
+export function estimateSplDb(relativeLevelDbfs: number, calibrationOffsetDb: number): number {
+  return Math.round(relativeLevelDbfs + calibrationOffsetDb + SPL_DISPLAY_ANCHOR_DB);
+}
+
 function median(arr: number[]): number {
   if (arr.length === 0) return 0;
   const sorted = [...arr].sort((a, b) => a - b);

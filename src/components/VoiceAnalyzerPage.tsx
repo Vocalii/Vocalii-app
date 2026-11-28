@@ -3,11 +3,12 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ChevronLeft, Mic, Check, Shuffle, Sparkles, Pause, Play, Pencil, X } from 'lucide-react';
 import { VocalReport, VoiceAnalyzerSections, WordMatchDetail } from '../types/onboarding';
 import { READ_ALOUD_PHRASES, FREE_SPEECH_PROMPTS, TWISTER_PHRASES, pickRandomPhrase } from '../lib/recordingPrompts';
-import { ANALYSIS_BUFFER_SIZE, SILENCE_RMS_THRESHOLD, calibrateInputGain, applyGain, measureFrameRms } from '../lib/voiceAnalysis';
-import { tokenizeWords, calculateWpm, alignWords, evaluateSustainedVowel, analyzeAcoustics, average, summarizeVoiceFunction, summarizeSpeechPerformance } from '../lib/sectionAnalysis';
+import { ANALYSIS_BUFFER_SIZE, SILENCE_RMS_THRESHOLD, calibrateInputGain, applyGain, measureFrameRms, playReferenceToneAndCalibrate } from '../lib/voiceAnalysis';
+import { tokenizeWords, calculateWpm, alignWords, evaluateSustainedVowel, analyzeAcoustics, average, summarizeVoiceFunction, summarizeSpeechPerformance, summarizeSpeechBaselineComparison } from '../lib/sectionAnalysis';
+import { baselineBadge } from '../lib/personalBaseline';
 import SectionCard from './SectionCard';
 import ExpressiveDeliverySection from './ExpressiveDeliverySection';
-import VoiceFunctionSection from './VoiceFunctionSection';
+import VoiceFunctionSection, { SpeechBaselineNote } from './VoiceFunctionSection';
 import SpeechPerformanceStats from './SpeechPerformanceStats';
 import { fetchExpressiveDelivery, mergeExpressiveDelivery } from '../lib/expressiveDelivery';
 
@@ -16,6 +17,7 @@ interface VoiceAnalyzerPageProps {
   onSave: (report: Omit<VocalReport, 'id'>) => void;
   todayVocalEffort?: number | null;
   todayVocalConfidence?: number | null;
+  voiceReference?: string | null;
 }
 
 type SectionResult = VoiceAnalyzerSections;
@@ -130,7 +132,7 @@ function SkeletonExpressiveCard({ delay = 0 }: { delay?: number }) {
 }
 
 
-export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, todayVocalConfidence }: VoiceAnalyzerPageProps) {
+export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, todayVocalConfidence, voiceReference }: VoiceAnalyzerPageProps) {
   type AnalyzerPhase = 'record' | 'analyzing' | 'results' | 'too-quiet';
   type RecordingState = 'idle' | 'recording' | 'done';
 
@@ -178,6 +180,13 @@ export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, to
   // see calibrateInputGain. `null` means calibration hasn't run yet.
   const inputGainRef = useRef<number | null>(null);
   const [isCalibrating, setIsCalibrating] = useState(false);
+  // Which part of the once-per-session calibration is currently running — drives the label below
+  // the mic button. 'tone-error' is a brief beat shown before the one allowed retry.
+  const [calibrationStage, setCalibrationStage] = useState<'gain' | 'tone' | 'tone-error' | null>(null);
+  // Reference-tone calibration offset for THIS session only (see playReferenceToneAndCalibrate) —
+  // never written to Supabase, never reused across sessions. `null` means it never ran or failed
+  // twice, in which case the Volume circle falls back to the plain Low/Medium/High bucket.
+  const calibrationOffsetRef = useRef<number | null>(null);
   // Whether the server has Hume configured — gates the "delivery is evaluated too" note on Free
   // Speech so it never promises an evaluation that won't happen. Defaults to hidden on any failure.
   const [humeEnabled, setHumeEnabled] = useState(false);
@@ -282,10 +291,26 @@ export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, to
 
       // Calibrate input gain to this specific mic/room once per session (not once per step) —
       // brief enough that it happens before most people start speaking after tapping record, but
-      // the "Calibrating..." label below gives a clear beat to stay quiet regardless.
+      // the "Calibrating..." label below gives a clear beat to stay quiet regardless. Immediately
+      // followed, once per session, by the reference-tone calibration used for the Volume circle's
+      // "Estimated ~X dB SPL" figure — see playReferenceToneAndCalibrate.
       if (inputGainRef.current === null) {
         setIsCalibrating(true);
+        setCalibrationStage('gain');
         inputGainRef.current = await calibrateInputGain(analyser);
+
+        setCalibrationStage('tone');
+        let tone = await playReferenceToneAndCalibrate(ctx, analyser);
+        if (!tone.ok) {
+          // One retry, per spec — never block recording if it fails again.
+          setCalibrationStage('tone-error');
+          await new Promise(r => setTimeout(r, 900));
+          setCalibrationStage('tone');
+          tone = await playReferenceToneAndCalibrate(ctx, analyser);
+        }
+        calibrationOffsetRef.current = tone.ok ? tone.offsetDb : null;
+
+        setCalibrationStage(null);
         setIsCalibrating(false);
       }
 
@@ -451,7 +476,8 @@ export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, to
       transcript: freeSpeechText,
     };
     const acoustics = await analyzeAcoustics(
-      allAudioBlobs.current.map((blobs, i) => ({ label: steps[i].label, blob: blobs[0] ?? new Blob(), expectedText: allPrompts.current[i][0] }))
+      allAudioBlobs.current.map((blobs, i) => ({ label: steps[i].label, blob: blobs[0] ?? new Blob(), expectedText: allPrompts.current[i][0] })),
+      voiceReference
     );
 
     // A single flaky transcription shouldn't block an otherwise-fine session — only treat the whole
@@ -780,12 +806,19 @@ export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, to
                   )}
 
                   <p className="text-[11px] font-normal tracking-widest text-center w-full" style={{
-                    color: isCalibrating ? '#fbbf24' : recordingState === 'idle' ? 'rgba(33,232,255,0.5)' : '#ffffff'
+                    color: calibrationStage === 'tone-error' ? '#f87171' : isCalibrating ? '#fbbf24' : recordingState === 'idle' ? 'rgba(33,232,255,0.5)' : '#ffffff'
                   }}>
-                    {isCalibrating && 'CALIBRATING MIC — STAY QUIET...'}
+                    {calibrationStage === 'gain' && 'CALIBRATING MIC — STAY QUIET...'}
+                    {calibrationStage === 'tone' && 'PLAYING REFERENCE TONE — HOLD STILL...'}
+                    {calibrationStage === 'tone-error' && "DIDN'T CATCH THAT — TRYING ONCE MORE..."}
                     {!isCalibrating && recordingState === 'idle' && 'TAP TO RECORD'}
                     {!isCalibrating && recordingState === 'done' && 'RECORDING COMPLETE'}
                   </p>
+                  {(calibrationStage === 'tone' || calibrationStage === 'tone-error') && (
+                    <p className="text-[10px] text-zinc-500 text-center max-w-[220px] leading-snug">
+                      Hold your device about 30cm from your mouth, mic facing you, and stay still.
+                    </p>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -1065,9 +1098,15 @@ export default function VoiceAnalyzerPage({ onBack, onSave, todayVocalEffort, to
                 SectionCard grid plus separate Acoustic/Expressive cards. */}
             <div className="flex flex-col gap-8 w-full max-w-lg">
               <ExpressiveDeliverySection categories={sectionResult.expressiveDelivery} />
-              <VoiceFunctionSection summary={summarizeVoiceFunction(sectionResult.acoustics)} />
+              <VoiceFunctionSection summary={summarizeVoiceFunction(sectionResult.acoustics, calibrationOffsetRef.current)} />
               <div className="w-full flex flex-col gap-3.5">
                 <span className="text-[9px] font-mono tracking-widest uppercase text-zinc-500 text-center">Speech Performance</span>
+                {(() => {
+                  const comparison = summarizeSpeechBaselineComparison(sectionResult.acoustics);
+                  const badge = baselineBadge(comparison);
+                  const text = comparison?.status === 'learning' ? comparison.learningMessage : comparison?.description;
+                  return badge && text && <SpeechBaselineNote badge={badge} text={text} />;
+                })()}
                 <SpeechPerformanceStats
                   summary={summarizeSpeechPerformance(sectionResult.tongueTwisters, sectionResult.readAloud, sectionResult.freeSpeech)}
                 />

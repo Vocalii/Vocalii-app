@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   voice_statement      TEXT,
   voice_barrier        TEXT,
   voice_identity       TEXT,
+  voice_reference      TEXT, -- optional gender-expression pitch reference; null = no reference selected
   baseline_set_at      TIMESTAMPTZ,
   onboarding_complete  BOOLEAN NOT NULL DEFAULT FALSE,
   tutorial_checkin_done   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -41,6 +42,10 @@ ALTER TABLE public.profiles
 --   ADD COLUMN IF NOT EXISTS baseline_set_at TIMESTAMPTZ,
 --   ADD COLUMN IF NOT EXISTS desired_voice_traits TEXT[] DEFAULT '{}',
 --   ADD COLUMN IF NOT EXISTS voice_statement TEXT;
+
+-- Optional gender-expression pitch reference (Section 3 — Settings/onboarding)
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS voice_reference TEXT;
 
 -- Baseline voice-metric columns (assumed by application code; formalized here)
 ALTER TABLE public.profiles
@@ -227,6 +232,30 @@ CREATE TABLE IF NOT EXISTS public.weekly_report_insights (
   UNIQUE(user_id, week_start)
 );
 
+-- One rolling personal baseline per (user, task_type) — sustained_phonation/sentence/free_speech
+-- only (tongue_twister isn't a clean acoustic condition and has no baseline). While
+-- recording_count < 3, baseline_* columns hold a running average of the valid recordings seen so
+-- far and `established` stays false (the app shows a "still learning" message, no comparison).
+-- Once recording_count reaches 3, `established` flips true and the columns are frozen as the
+-- baseline every later recording compares against — see src/lib/personalBaseline.ts. No reset/dual
+-- baseline support yet, intentionally (single established baseline only).
+CREATE TABLE IF NOT EXISTS public.voice_baselines (
+  id                UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id           UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
+  task_type         TEXT NOT NULL,
+  baseline_median_f0_hz     NUMERIC,
+  baseline_jitter_percent   NUMERIC,
+  baseline_shimmer_percent  NUMERIC,
+  baseline_hnr_db           NUMERIC,
+  baseline_cpps_db          NUMERIC,
+  baseline_loudness_dbfs    NUMERIC,
+  recording_count   INTEGER NOT NULL DEFAULT 0,
+  established       BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, task_type)
+);
+
 -- ============================================================
 -- Row Level Security — users can only access their own data
 -- ============================================================
@@ -241,6 +270,7 @@ ALTER TABLE public.habit_completions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.goal_progress_snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.weekly_checkins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.weekly_report_insights ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.voice_baselines ENABLE ROW LEVEL SECURITY;
 
 -- profiles
 CREATE POLICY "profiles_select" ON public.profiles FOR SELECT USING (auth.uid() = id);
@@ -257,3 +287,4 @@ CREATE POLICY "habit_completions_all"  ON public.habit_completions  FOR ALL USIN
 CREATE POLICY "goal_progress_snapshots_all" ON public.goal_progress_snapshots FOR ALL USING (auth.uid() = user_id);
 CREATE POLICY "weekly_checkins_all" ON public.weekly_checkins FOR ALL USING (auth.uid() = user_id);
 CREATE POLICY "weekly_report_insights_all" ON public.weekly_report_insights FOR ALL USING (auth.uid() = user_id);
+CREATE POLICY "voice_baselines_all" ON public.voice_baselines FOR ALL USING (auth.uid() = user_id);

@@ -18,6 +18,7 @@ import GettingStartedCard from './components/GettingStartedCard';
 import TutorialVideoOverlay from './components/TutorialVideoOverlay';
 import { selectRituals } from './lib/ritualSelection';
 import { getReflectionWeekStart, daysUntilWeeklyEligible } from './lib/weeklyCheckin';
+import { applyPersonalBaselines } from './lib/personalBaseline';
 import { DESTINATIONS } from './data';
 
 // Lazy-loaded — not needed for the initial Home tab, and several of these pull in heavy
@@ -44,7 +45,7 @@ function LazyFallback() {
   );
 }
 import { Destination, Attraction, Message, Ritual } from './types';
-import { VocalReport, VoiceAnalyzerSections, Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair } from './types/onboarding';
+import { VocalReport, VoiceAnalyzerSections, Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair, VoiceReference } from './types/onboarding';
 import { type BaselineMetrics } from './components/BaselineFlow';
 import { EXERCISE_RITUALS } from './ritualsData';
 import { X, Sparkles, Shield, Bookmark, Terminal, HelpCircle, ArrowRight } from 'lucide-react';
@@ -182,6 +183,7 @@ export default function App() {
   const [voiceStatement, setVoiceStatement] = useState('');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [voiceBarrier, setVoiceBarrier] = useState<VoiceBarrier | null>(null);
+  const [voiceReference, setVoiceReference] = useState<VoiceReference | null>(null);
   const [weeklyCheckinDue, setWeeklyCheckinDue] = useState(false);
   const [accountCreatedAt, setAccountCreatedAt] = useState<string | null>(null);
   const [reflectionWeekStart, setReflectionWeekStart] = useState('');
@@ -326,6 +328,7 @@ export default function App() {
       setVoiceStatement(profile.voice_statement ?? '');
       setGoals((profile.goals as Goal[] | null) ?? []);
       setVoiceBarrier((profile.voice_barrier as VoiceBarrier | null) ?? null);
+      setVoiceReference((profile.voice_reference as VoiceReference | null) ?? null);
       setBaselineScore(profile.baseline_score ?? null);
       setBaselineStabilityPct(profile.baseline_stability_pct ?? null);
       setBaselineResonanceScore(profile.baseline_resonance_score ?? null);
@@ -493,6 +496,7 @@ export default function App() {
       setGoals(data.goals);
       setVoiceBarrier(data.voiceBarrier);
       setUserHabits(data.habitPairs);
+      setVoiceReference(data.voiceReference);
       setOnboardingDone(true);
       setVideoOverlay({ startIndex: 0, sequence: true });
       return;
@@ -512,6 +516,7 @@ export default function App() {
       voice_statement: data.voiceStatement || null,
       voice_barrier: data.voiceBarrier,
       voice_identity: data.voiceIdentity ?? null,
+      voice_reference: data.voiceReference ?? null,
       onboarding_complete: true,
       updated_at: new Date().toISOString(),
     });
@@ -557,6 +562,7 @@ export default function App() {
     setGoals(data.goals);
     setVoiceBarrier(data.voiceBarrier);
     setUserHabits(data.habitPairs);
+    setVoiceReference(data.voiceReference);
     setAccountCreatedAt(new Date().toISOString());
     setOnboardingDone(true);
     setVideoOverlay({ startIndex: 0, sequence: true });
@@ -577,6 +583,7 @@ export default function App() {
     if (updates.goals !== undefined) setGoals(updates.goals);
     if (updates.voiceBarrier !== undefined) setVoiceBarrier(updates.voiceBarrier);
     if (updates.habitPairs !== undefined) setUserHabits(updates.habitPairs);
+    if (updates.voiceReference !== undefined) setVoiceReference(updates.voiceReference);
 
     if (!userId) return;
 
@@ -603,6 +610,7 @@ export default function App() {
       voice_statement?: string | null;
       goals?: string[];
       voice_barrier?: string | null;
+      voice_reference?: string | null;
     } = {};
     if (updates.firstName !== undefined) profileFields.first_name = updates.firstName;
     if (updates.lastName !== undefined) profileFields.last_name = updates.lastName;
@@ -612,6 +620,7 @@ export default function App() {
     if (updates.voiceStatement !== undefined) profileFields.voice_statement = updates.voiceStatement || null;
     if (updates.goals !== undefined) profileFields.goals = updates.goals;
     if (updates.voiceBarrier !== undefined) profileFields.voice_barrier = updates.voiceBarrier;
+    if (updates.voiceReference !== undefined) profileFields.voice_reference = updates.voiceReference;
 
     if (Object.keys(profileFields).length > 0) {
       await supabase.from('profiles').update(profileFields).eq('id', userId);
@@ -626,6 +635,11 @@ export default function App() {
   // ─── Reports ────────────────────────────────────────────────────────────────
   const handleAddReport = async (report: Omit<VocalReport, 'id'>): Promise<VocalReport | null> => {
     if (!userId) return null;
+    // Updates each eligible step's baselineComparison in place, so it's saved as part of this
+    // report's own snapshot rather than recomputed later against a baseline that's since moved on.
+    if (report.sections?.acoustics) {
+      await applyPersonalBaselines(userId, report.sections.acoustics);
+    }
     const { data: row } = await supabase.from('vocal_reports').insert({
       user_id: userId,
       name: report.name ?? null,
@@ -1133,6 +1147,7 @@ export default function App() {
             goals={goals}
             voiceBarrier={voiceBarrier}
             habitPairs={userHabits}
+            voiceReference={voiceReference}
             onSave={handleUpdateProfile}
             onChangePassword={handleChangePassword}
             onDeleteAccount={handleDeleteAccount}
@@ -1168,6 +1183,7 @@ export default function App() {
               onRenameReport={handleRenameReport}
               onToggleFavourite={handleToggleFavourite}
               onSetBaseline={handleSetBaseline}
+              voiceReference={voiceReference}
               baseline={{
                 pitchHz: baselinePitchHz,
                 pitchRangeHz: baselinePitchRangeHz,

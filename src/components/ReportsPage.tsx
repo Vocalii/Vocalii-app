@@ -76,9 +76,10 @@ function CircleMetric({ value, unit, sub, label, accent, tooltip, delta }: { val
 import VoiceAnalyzerPage from './VoiceAnalyzerPage';
 import SectionCard from './SectionCard';
 import ExpressiveDeliverySection from './ExpressiveDeliverySection';
-import VoiceFunctionSection from './VoiceFunctionSection';
+import VoiceFunctionSection, { SpeechBaselineNote } from './VoiceFunctionSection';
 import SpeechPerformanceStats from './SpeechPerformanceStats';
-import { summarizeVoiceFunction, summarizeSpeechPerformance } from '../lib/sectionAnalysis';
+import { summarizeVoiceFunction, summarizeSpeechPerformance, summarizeSpeechBaselineComparison } from '../lib/sectionAnalysis';
+import { baselineBadge } from '../lib/personalBaseline';
 import {
   Trash2,
   ChevronRight,
@@ -114,6 +115,7 @@ interface ReportsPageProps {
   baseline: ReportBaseline;
   todayVocalEffort?: number | null;
   todayVocalConfidence?: number | null;
+  voiceReference?: string | null;
 }
 
 export default function ReportsPage({
@@ -126,6 +128,7 @@ export default function ReportsPage({
   baseline,
   todayVocalEffort,
   todayVocalConfidence,
+  voiceReference,
 }: ReportsPageProps) {
   const [showAnalyzer, setShowAnalyzer] = useState(false);
   const [activeReportId, setActiveReportId] = useState<string | null>(null);
@@ -523,9 +526,15 @@ export default function ReportsPage({
         {activeReportDetail.sections ? (
           <div className="flex flex-col gap-20 mb-8 w-full max-w-5xl mx-auto">
             <ExpressiveDeliverySection categories={activeReportDetail.sections.expressiveDelivery} />
-            <VoiceFunctionSection summary={summarizeVoiceFunction(activeReportDetail.sections.acoustics)} detail />
+            <VoiceFunctionSection summary={summarizeVoiceFunction(activeReportDetail.sections.acoustics)} />
             <div className="w-full flex flex-col gap-3.5">
               <span className="text-[9px] font-mono tracking-widest uppercase text-zinc-500 text-center">Speech Performance</span>
+              {(() => {
+                const comparison = summarizeSpeechBaselineComparison(activeReportDetail.sections.acoustics);
+                const badge = baselineBadge(comparison);
+                const text = comparison?.status === 'learning' ? comparison.learningMessage : comparison?.description;
+                return badge && text && <SpeechBaselineNote badge={badge} text={text} />;
+              })()}
               <SpeechPerformanceStats
                 summary={summarizeSpeechPerformance(
                   activeReportDetail.sections.tongueTwisters,
@@ -681,6 +690,7 @@ export default function ReportsPage({
     return (
       <VoiceAnalyzerPage
         onBack={() => setShowAnalyzer(false)}
+        voiceReference={voiceReference}
         onSave={(report) => {
           // Land them straight on the report they just made instead of back on the plain list.
           onAddReport(report).then(saved => {

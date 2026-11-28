@@ -11,6 +11,10 @@ const CATEGORIES: { key: ExpressiveCategoryResult['key']; label: string; color: 
 
 type Weight = 'sm' | 'md' | 'lg';
 
+function titleCase(s: string): string {
+  return s.replace(/\w\S*/g, w => w[0].toUpperCase() + w.slice(1).toLowerCase());
+}
+
 // Weight is driven by how much Hume actually gave us for this category — more detected words and
 // an AI description to go with them reads as "more happened here", not a score or ranking.
 function weightFor(words: string[], description?: string): Weight {
@@ -26,6 +30,10 @@ const SIZES: Record<Weight, { pad: string; maxW: string; header: string; words: 
   lg: { pad: 'px-[20px] py-[18px]', maxW: 'max-w-[320px]', header: 'text-[26px]', words: 'text-[13px]', desc: 'text-[13.5px]' },
 };
 
+// Roughly matches each weight's maxW ratio (170:230:320) — used as flex-grow so chips still
+// shrink together (never wrap or scroll) to fit the row, but keep their relative emphasis.
+const GROW: Record<Weight, number> = { sm: 1, md: 1.35, lg: 1.9 };
+
 // A single content-sized chip in the wrap — nearly borderless, since the color identity now lives
 // in the shared ambient field behind the whole cluster rather than a per-card glow/border.
 function CategoryChip({ category, words, description }: { category: typeof CATEGORIES[number]; words: string[]; description?: string }) {
@@ -33,7 +41,8 @@ function CategoryChip({ category, words, description }: { category: typeof CATEG
   const size = SIZES[weight];
   return (
     <div
-      className={`relative flex flex-col gap-1.5 rounded-[16px] border border-white/[0.08] bg-[rgba(10,12,15,0.3)] ${size.pad} ${size.maxW}`}
+      className={`relative flex flex-col gap-1.5 min-w-0 rounded-[16px] border border-white/[0.08] bg-[rgba(10,12,15,0.3)] ${size.pad} ${size.maxW}`}
+      style={{ flex: `${GROW[weight]} 1 0%` }}
     >
       <div
         className={`font-light tracking-tight ${size.header}`}
@@ -41,16 +50,16 @@ function CategoryChip({ category, words, description }: { category: typeof CATEG
       >
         {category.label}
       </div>
-      <div className={size.words} style={{ color: category.color, opacity: 0.6 }}>
+      <div className={`${size.words} break-words`} style={{ color: category.color, opacity: 0.6 }}>
         {words.slice(0, 5).map((w, i) => (
           <span key={w}>
-            {i > 0 && <span className="text-zinc-600 mx-1 font-light">·</span>}
-            {w}
+            {i > 0 && <span className="text-zinc-400 mx-1 font-light">·</span>}
+            {titleCase(w)}
           </span>
         ))}
       </div>
       {description && (
-        <p className={`${size.desc} leading-relaxed text-zinc-300 font-light`}>{description}</p>
+        <p className={`${size.desc} leading-relaxed text-zinc-300 font-light break-words`}>{description}</p>
       )}
     </div>
   );
@@ -90,12 +99,12 @@ export default function ExpressiveDeliverySection({ categories }: { categories?:
                 left: ['-6%', '36%', '-4%', '40%'][i % 4],
                 filter: 'blur(50px)',
                 background: `radial-gradient(circle, ${cat.color} 0%, transparent 72%)`,
-                opacity: 0.2,
+                opacity: 0.1,
               }}
             />
           ))}
         </div>
-        <div className="relative flex flex-wrap justify-center gap-3 items-start">
+        <div className="relative flex flex-nowrap justify-center gap-3 items-start">
           {present.map(({ cat, words, description }) => (
             <CategoryChip key={cat.key} category={cat} words={words} description={description} />
           ))}

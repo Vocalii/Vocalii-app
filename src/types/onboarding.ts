@@ -47,8 +47,67 @@ export interface VoiceAnalyzerSections {
   expressiveDelivery?: ExpressiveCategoryResult[];
 }
 
+// Rules-based (fixed thresholds, no AI) plain-language reading of one acoustic metric — see
+// app/interpretation_rules.py in voice-analysis-service. Always alongside the raw value, never
+// replacing it.
+export interface MetricInterpretation {
+  attribute: string;
+  description: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+// The three task types a personal baseline is tracked for (see personalBaseline.ts) — matches
+// the service's TaskType enum values exactly. tongue_twister has no baseline: it isn't a clean,
+// repeatable acoustic condition the way the other three are.
+export type BaselineTaskType = 'sustained_phonation' | 'sentence' | 'free_speech';
+
+// One metric's comparison against its own baseline average for this task — see
+// describeMetricDiff in personalBaseline.ts. `diff` is signed (positive = higher than baseline)
+// and in that metric's own natural unit (semitones for pitch, percentage points for jitter/
+// shimmer, dB for HNR/loudness), so two of these can be averaged together only when they're the
+// same metric (see combinePitchBaselineComparisons).
+export interface MetricBaselineComparison {
+  attribute: string;
+  description: string;
+  diff: number;
+}
+
+// Computed once, at save time, from the personal-baseline table (see applyPersonalBaselines in
+// App.tsx) and stored on the report so it reads back the same way later rather than being
+// recomputed against a baseline that may have since moved on.
+export interface BaselineComparison {
+  status: 'learning' | 'established';
+  // Present only while status is 'learning' — e.g. "Vocalii is learning your sustained voice
+  // pattern. Recording 2 of 3." No comparison language appears during this period. All 5 tracked
+  // metrics for a task share one recording_count/established state, so this is shown once for
+  // the whole task rather than repeated per metric.
+  learningMessage?: string;
+  // Present only while status is 'learning' — the raw count behind learningMessage, so a compact
+  // badge display doesn't have to parse it back out of that sentence.
+  recordingCount?: number;
+  // Present only once established — one entry per metric that had both a current value and a
+  // stored baseline for it this update. Keyed to match VoiceFunctionSection's bubbles (jitter and
+  // shimmer are combined into the Steadiness bubble client-side, same as their interpretations).
+  metrics?: {
+    pitch?: MetricBaselineComparison;
+    jitter?: MetricBaselineComparison;
+    shimmer?: MetricBaselineComparison;
+    hnr?: MetricBaselineComparison;
+    loudness?: MetricBaselineComparison;
+  };
+  // Present only once established — mirrors metrics.pitch, kept at the top level because
+  // combinePitchBaselineComparisons (the single Speech Performance pill for Read Aloud + Free
+  // Speech, pitch only) needs to average two of these together.
+  attribute?: string;
+  description?: string;
+  semitoneDiff?: number;
+}
+
 export interface AcousticStepResult {
   label: string;
+  // From the service's TaskType enum (sustained_phonation/tongue_twister/sentence/free_speech) —
+  // canonical, unlike matching on `label`. Absent on reports saved before this field existed.
+  taskType?: string;
   // Absent when that recording failed the service's quality gate (see qualityMessage).
   medianF0Hz?: number | null;
   pitchP10Hz?: number | null;
@@ -61,6 +120,11 @@ export interface AcousticStepResult {
   // Relative to this session's own mic/room, not an absolute loudness.
   relativeLevelDbfs?: number | null;
   qualityMessage?: string;
+  // Keyed by "jitter" | "shimmer" | "hnr" | "cpps" | "pitch" — only metrics the service actually
+  // had a value for this step. See voice-analysis-service's VoiceAnalysisResponse.interpretations.
+  interpretations?: Record<string, MetricInterpretation>;
+  // Set by applyPersonalBaselines (App.tsx) at save time, only for taskType in BaselineTaskType.
+  baselineComparison?: BaselineComparison;
 }
 
 // Descriptive, not scored — no band, no number. Clarity/Speech Flow/Expression/Voice Quality, each
@@ -110,6 +174,10 @@ export type Goal = 'reduce_strain' | 'build_endurance' | 'improve_clarity' | 'ow
 export type Symptom = 'hoarseness' | 'fatigue' | 'pain' | 'dryness' | 'tension' | 'breathiness';
 export type VoiceBarrier = 'time_consistency' | 'confidence_identity' | 'physical_demands' | 'none';
 
+// Optional, user-selected voice-expression reference for pitch comparison (Settings/onboarding).
+// null = "No — compare me with my voice over time" (or skipped) — never inferred automatically.
+export type VoiceReference = 'feminine_typical' | 'masculine_typical' | 'neutral';
+
 export interface HabitPair {
   daily: string;
   vocal: string;
@@ -130,5 +198,6 @@ export interface OnboardingData {
   symptoms: Symptom[];
   voiceBarrier: VoiceBarrier | null;
   habitPairs: HabitPair[];
+  voiceReference: VoiceReference | null;
   baselineMetrics?: import('../components/BaselineFlow').BaselineMetrics;
 }

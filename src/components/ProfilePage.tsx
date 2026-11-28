@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { ChevronLeft, Pencil, Check, X, Plus, ArrowLeft, ChevronRight, FileText, Trash2, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair } from '../types/onboarding';
+import { Role, ExperienceLevel, Goal, VoiceBarrier, HabitPair, VoiceReference } from '../types/onboarding';
 import { ROLES } from './onboarding/ScreenRole';
 import { LEVELS } from './onboarding/ScreenExperience';
+import { VOICE_REFERENCE_OPTIONS } from './onboarding/ScreenVoiceReference';
 import { GOALS } from './onboarding/ScreenGoals';
 import { VOICE_STATEMENT_MAX_LENGTH } from './onboarding/ScreenVoiceTraits';
 import { TRAITS, TRAIT_COLORS, TRAIT_QUOTES } from '../traitsData';
@@ -21,6 +22,7 @@ export interface ProfileUpdates {
   goals?: Goal[];
   voiceBarrier?: VoiceBarrier | null;
   habitPairs?: HabitPair[];
+  voiceReference?: VoiceReference | null;
 }
 
 interface ProfilePageProps {
@@ -35,12 +37,13 @@ interface ProfilePageProps {
   goals: Goal[];
   voiceBarrier: VoiceBarrier | null;
   habitPairs: HabitPair[];
+  voiceReference: VoiceReference | null;
   onSave: (updates: ProfileUpdates) => void;
   onChangePassword: (newPassword: string) => Promise<string | null>;
   onDeleteAccount: () => Promise<string | null>;
 }
 
-type Section = 'identity' | 'role' | 'experience' | 'traits' | 'goals' | 'barrier' | 'habits' | null;
+type Section = 'identity' | 'role' | 'experience' | 'traits' | 'goals' | 'barrier' | 'habits' | 'voiceReference' | null;
 
 const SELECTED_STYLE = (color = '#21e8ff') => ({
   background: `linear-gradient(135deg, ${color}20 0%, ${color}08 100%)`,
@@ -151,7 +154,7 @@ function FieldModal({ title, onClose, onSave, canSave, saveLabel = 'Save', child
 }
 
 export default function ProfilePage({
-  onBack, firstName, lastName, email, role, experienceLevel, desiredVoiceTraits, voiceStatement, goals, voiceBarrier, habitPairs, onSave, onChangePassword, onDeleteAccount,
+  onBack, firstName, lastName, email, role, experienceLevel, desiredVoiceTraits, voiceStatement, goals, voiceBarrier, habitPairs, voiceReference, onSave, onChangePassword, onDeleteAccount,
 }: ProfilePageProps) {
   const [editing, setEditing] = useState<Section>(null);
   const [showTerms, setShowTerms] = useState(false);
@@ -169,6 +172,7 @@ export default function ProfilePage({
   const [draftGoals, setDraftGoals] = useState<Goal[]>(goals);
   const [draftBarrier, setDraftBarrier] = useState<VoiceBarrier | null>(voiceBarrier);
   const [draftPairs, setDraftPairs] = useState<HabitPair[]>(habitPairs);
+  const [draftVoiceReference, setDraftVoiceReference] = useState<VoiceReference | null>(voiceReference);
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -186,6 +190,7 @@ export default function ProfilePage({
     setDraftGoals(goals);
     setDraftBarrier(voiceBarrier);
     setDraftPairs(habitPairs);
+    setDraftVoiceReference(voiceReference);
     setNewPassword('');
     setConfirmPassword('');
     setPasswordError(null);
@@ -229,6 +234,7 @@ export default function ProfilePage({
   const roleInfo = ROLES.find(r => r.id === role);
   const traitInfo = TRAITS.find(t => t.label === desiredVoiceTraits[0]);
   const barrierInfo = CLUSTERS.find(c => c.id === voiceBarrier);
+  const voiceReferenceInfo = VOICE_REFERENCE_OPTIONS.find(o => o.id === voiceReference);
 
   const toggleDraftGoal = (id: Goal) => {
     setDraftGoals(prev => prev[0] === id ? [] : [id]);
@@ -385,6 +391,14 @@ export default function ProfilePage({
                 color="#fb7185"
                 set={!!barrierInfo}
                 onClick={() => startEdit('barrier')}
+              />
+              <CircleField
+                icon={voiceReferenceInfo ? voiceReferenceInfo.icon : <Plus className="w-5 h-5" />}
+                value={voiceReferenceInfo ? voiceReferenceInfo.label : 'No reference'}
+                label="Pitch Ref."
+                color="#34d399"
+                set={!!voiceReference}
+                onClick={() => startEdit('voiceReference')}
               />
             </div>
           </div>
@@ -649,6 +663,31 @@ export default function ProfilePage({
             <div className="flex flex-col gap-2.5">
               {CLUSTERS.map(c => (
                 <PickerRow key={c.id} selected={draftBarrier === c.id} icon={c.icon} label={c.label} subtitle={c.description} onClick={() => setDraftBarrier(c.id)} />
+              ))}
+            </div>
+          </FieldModal>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {editing === 'voiceReference' && (
+          <FieldModal
+            title="Voice expression reference"
+            onClose={cancelEdit}
+            onSave={() => { onSave({ voiceReference: draftVoiceReference }); setEditing(null); }}
+            canSave={true}
+          >
+            <div className="flex flex-col gap-2.5">
+              {VOICE_REFERENCE_OPTIONS.map(o => (
+                <PickerRow
+                  key={o.id}
+                  selected={(draftVoiceReference ?? 'none') === o.id}
+                  icon={o.icon}
+                  label={o.label}
+                  subtitle={o.description}
+                  color="#34d399"
+                  onClick={() => setDraftVoiceReference(o.id === 'none' ? null : o.id)}
+                />
               ))}
             </div>
           </FieldModal>

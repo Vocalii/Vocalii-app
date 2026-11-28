@@ -3,8 +3,9 @@
 // BaselineFlow.tsx via voiceAnalysis.ts, untouched by this module). Everything here is either a
 // plain count/ratio (words per minute, word-level similarity) or a simple pass/fail volume check —
 // nothing claims to measure acoustic properties of the voice itself.
-import { SILENCE_RMS_THRESHOLD } from './voiceAnalysis';
-import type { AcousticStepResult, WordMatchDetail, WordMatchOp } from '../types/onboarding';
+import { SILENCE_RMS_THRESHOLD, estimateSplDb } from './voiceAnalysis';
+import { combinePitchBaselineComparisons } from './personalBaseline';
+import type { AcousticStepResult, BaselineComparison, MetricInterpretation, WordMatchDetail, WordMatchOp } from '../types/onboarding';
 
 // Lowercase, strip everything but letters/digits/apostrophes (so "didn't" survives intact, but
 // trailing punctuation from the prompt banks doesn't inflate the word count), split on whitespace.
@@ -143,7 +144,8 @@ const ACOUSTIC_TASK_TYPES = ['sustained_phonation', 'tongue_twister', 'sentence'
 // Sends each step's first recording to /api/voice-acoustics (a proxy to the voice-analysis-service).
 // Resolves to null if nothing came back at all, so the report just omits the section.
 export async function analyzeAcoustics(
-  recordings: { label: string; blob: Blob; expectedText?: string }[]
+  recordings: { label: string; blob: Blob; expectedText?: string }[],
+  voiceReference?: string | null
 ): Promise<AcousticStepResult[] | null> {
   const results = await Promise.all(recordings.map(async (rec, i): Promise<AcousticStepResult | null> => {
     if (rec.blob.size === 0) return null;
@@ -152,6 +154,7 @@ export async function analyzeAcoustics(
         taskType: ACOUSTIC_TASK_TYPES[i],
         expectedText: rec.expectedText ?? '',
         referenceProfile: 'personal',
+        ...(voiceReference && { voiceReference }),
       });
       const res = await fetch(`/api/voice-acoustics?${qs}`, {
         method: 'POST',
@@ -167,6 +170,7 @@ export async function analyzeAcoustics(
       const m = result.acoustic_metrics;
       return {
         label: rec.label,
+        taskType: result.task_type,
         medianF0Hz: m.median_f0_hz,
         pitchP10Hz: m.pitch_p10_hz,
         pitchP90Hz: m.pitch_p90_hz,
@@ -176,6 +180,7 @@ export async function analyzeAcoustics(
         jitterLocalPercent: m.jitter_local_percent,
         shimmerLocalPercent: m.shimmer_local_percent,
         relativeLevelDbfs: m.relative_level_dbfs,
+        interpretations: result.interpretations,
       };
     } catch {
       return null;
@@ -191,6 +196,23 @@ export interface VoiceFunctionSummary {
   shimmerPercent: number | null;
   hnrDb: number | null;
   volumeDbfs: number | null;
+  // From the Sustained Vowel step's interpretations (the one "clean, controlled condition" these
+  // are measured on) — see AcousticStepResult.interpretations.
+  interpretations: Record<string, MetricInterpretation>;
+  // Personal-baseline learning/comparison state for Sustained Vowel only (see
+  // applyPersonalBaselines in App.tsx) — shown right on the Pitch bubble. Read Aloud's and Free
+  // Speech's baseline comparisons are combined and shown under Speech Performance instead (see
+  // summarizeSpeechBaselineComparison below), since those tasks already live there.
+  pitchBaselineComparison: BaselineComparison | null;
+  // Service-computed comparison against the user's selected voice-expression reference (Section 3
+  // — see interpretations.pitch_reference), only present when they picked one. Covers all three
+  // tasks (unaffected by the personal-baseline relocation above).
+  referenceComparisons: { label: string; comparison: MetricInterpretation }[];
+  // Session-only "Estimated ~X dB SPL" figure (see estimateSplDb) — null whenever this session's
+  // reference-tone calibration never ran or failed, in which case Volume falls back to the plain
+  // Low/Medium/High bucketed label instead. Never recomputed later: a saved report reopened in a
+  // different session has no calibration offset to apply.
+  estimatedSplDb: number | null;
 }
 
 function averagePresent(values: (number | null | undefined)[]): number | null {
@@ -202,18 +224,42 @@ function averagePresent(values: (number | null | undefined)[]): number | null {
 // One number per metric for the whole session instead of a per-step breakdown — pitch/HNR/volume
 // averaged across whichever steps returned them, jitter/shimmer from Sustained Vowel only (the
 // only clean, controlled condition they're measured on).
-export function summarizeVoiceFunction(steps: AcousticStepResult[] | null): VoiceFunctionSummary | null {
+export function summarizeVoiceFunction(
+  steps: AcousticStepResult[] | null,
+  calibrationOffsetDb?: number | null
+): VoiceFunctionSummary | null {
   if (!steps || steps.length === 0) return null;
   const usable = steps.filter(s => !s.qualityMessage);
   if (usable.length === 0) return null;
   const vowel = usable.find(s => s.label === 'Sustained Vowel') ?? usable[0];
+  const volumeDbfs = averagePresent(usable.map(s => s.relativeLevelDbfs));
   return {
     pitchHz: averagePresent(usable.map(s => s.medianF0Hz)),
     jitterPercent: vowel.jitterLocalPercent ?? null,
     shimmerPercent: vowel.shimmerLocalPercent ?? null,
     hnrDb: averagePresent(usable.map(s => s.meanHnrDb)),
-    volumeDbfs: averagePresent(usable.map(s => s.relativeLevelDbfs)),
+    volumeDbfs,
+    estimatedSplDb: volumeDbfs != null && calibrationOffsetDb != null
+      ? estimateSplDb(volumeDbfs, calibrationOffsetDb)
+      : null,
+    interpretations: vowel.interpretations ?? {},
+    pitchBaselineComparison: vowel.baselineComparison ?? null,
+    referenceComparisons: usable
+      .filter((s): s is AcousticStepResult & { interpretations: Record<string, MetricInterpretation> } => !!s.interpretations?.pitch_reference)
+      .map(s => ({ label: s.label, comparison: s.interpretations.pitch_reference })),
   };
+}
+
+// Read Aloud's and Free Speech's baseline comparisons, combined into one (see
+// combinePitchBaselineComparisons) — shown under Speech Performance since those two tasks' other
+// numbers (WPM, match %) already live there. Sustained Vowel's stays separate, on the Pitch bubble
+// — see VoiceFunctionSummary.pitchBaselineComparison.
+export function summarizeSpeechBaselineComparison(steps: AcousticStepResult[] | null): BaselineComparison | null {
+  if (!steps || steps.length === 0) return null;
+  const usable = steps.filter(s => !s.qualityMessage);
+  const readAloud = usable.find(s => s.label === 'Read Aloud');
+  const freeSpeech = usable.find(s => s.label === 'Free Speech');
+  return combinePitchBaselineComparisons([readAloud?.baselineComparison, freeSpeech?.baselineComparison]);
 }
 
 export interface SpeechPerformanceSummary {

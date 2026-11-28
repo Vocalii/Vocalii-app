@@ -18,6 +18,7 @@ export type Database = {
           voice_statement: string | null;
           voice_barrier: string | null;
           voice_identity: string | null;
+          voice_reference: string | null;
           onboarding_complete: boolean;
           baseline_score: number | null;
           baseline_stability_pct: number | null;
@@ -47,6 +48,7 @@ export type Database = {
           voice_statement?: string | null;
           voice_barrier?: string | null;
           voice_identity?: string | null;
+          voice_reference?: string | null;
           onboarding_complete?: boolean;
           baseline_score?: number | null;
           baseline_stability_pct?: number | null;
@@ -74,6 +76,7 @@ export type Database = {
           voice_statement?: string | null;
           voice_barrier?: string | null;
           voice_identity?: string | null;
+          voice_reference?: string | null;
           onboarding_complete?: boolean;
           baseline_score?: number | null;
           baseline_stability_pct?: number | null;
@@ -396,6 +399,48 @@ export type Database = {
           overview?: string;
           what_improved?: string;
           needs_attention?: string;
+        };
+        Relationships: [];
+      };
+      voice_baselines: {
+        Row: {
+          id: string;
+          user_id: string;
+          task_type: string;
+          baseline_median_f0_hz: number | null;
+          baseline_jitter_percent: number | null;
+          baseline_shimmer_percent: number | null;
+          baseline_hnr_db: number | null;
+          baseline_cpps_db: number | null;
+          baseline_loudness_dbfs: number | null;
+          recording_count: number;
+          established: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          task_type: string;
+          baseline_median_f0_hz?: number | null;
+          baseline_jitter_percent?: number | null;
+          baseline_shimmer_percent?: number | null;
+          baseline_hnr_db?: number | null;
+          baseline_cpps_db?: number | null;
+          baseline_loudness_dbfs?: number | null;
+          recording_count?: number;
+          established?: boolean;
+          updated_at?: string;
+        };
+        Update: {
+          baseline_median_f0_hz?: number | null;
+          baseline_jitter_percent?: number | null;
+          baseline_shimmer_percent?: number | null;
+          baseline_hnr_db?: number | null;
+          baseline_cpps_db?: number | null;
+          baseline_loudness_dbfs?: number | null;
+          recording_count?: number;
+          established?: boolean;
+          updated_at?: string;
         };
         Relationships: [];
       };
