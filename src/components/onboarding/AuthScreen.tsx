@@ -33,6 +33,11 @@ interface Props {
 
 export default function AuthScreen({ onSignUp, onBack }: Props) {
   const [isSignUp, setIsSignUp] = useState(false);
+  // A separate screen (not an inline action on the sign-in form) — its own email field, its own
+  // submit button, and a "Back to sign in" way out, rather than reusing whatever's typed into
+  // the sign-in form's email field.
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [firstName, setFirstName] = useState('');
@@ -84,22 +89,37 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
     }
   };
 
-  const handleResetPassword = async () => {
-    if (!email) {
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotEmail) {
       setErrorMsg('Please enter your email address first.');
       return;
     }
+    setIsLoading(true);
     setErrorMsg('');
     // Without redirectTo, Supabase falls back to the project's configured Site URL, which may
     // not match wherever this is actually running (e.g. a stale dev URL) — pointing it at the
     // current origin keeps the email link consistent with whatever domain sent it.
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
+    const { error } = await supabase.auth.resetPasswordForEmail(forgotEmail, { redirectTo: window.location.origin });
+    setIsLoading(false);
     if (error) {
       setErrorMsg(error.message);
     } else {
       setSuccessMsg('Reset link sent to your email.');
-      setTimeout(() => setSuccessMsg(''), 4000);
     }
+  };
+
+  const openForgotPassword = () => {
+    setForgotEmail(email);
+    setErrorMsg('');
+    setSuccessMsg('');
+    setShowForgotPassword(true);
+  };
+
+  const closeForgotPassword = () => {
+    setShowForgotPassword(false);
+    setErrorMsg('');
+    setSuccessMsg('');
   };
 
   const currentArt = CAROUSEL_ITEMS[carouselIndex];
@@ -137,10 +157,12 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
 
           <div className="my-auto max-w-[340px] w-full mx-auto">
             <h2 className="text-2xl font-light font-display tracking-tight text-white mb-1">
-              {isSignUp ? 'Create your account' : 'Sign into your account'}
+              {showForgotPassword ? 'Reset your password' : isSignUp ? 'Create your account' : 'Sign into your account'}
             </h2>
             <p className="text-xs text-zinc-500 leading-normal mb-8 font-normal">
-              Your Voice Intelligence Coach — build healthy vocal habits every day.
+              {showForgotPassword
+                ? "Enter your account email and we'll send you a link to set a new password."
+                : 'Your Voice Intelligence Coach — build healthy vocal habits every day.'}
             </p>
 
             <AnimatePresence mode="popLayout">
@@ -168,6 +190,54 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
               )}
             </AnimatePresence>
 
+            {showForgotPassword ? (
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-medium text-zinc-400 tracking-wider mb-1.5 ml-0.5">Email</label>
+                  <input
+                    type="email"
+                    value={forgotEmail}
+                    onChange={e => setForgotEmail(e.target.value)}
+                    placeholder="Enter your email"
+                    required
+                    disabled={isLoading}
+                    autoFocus
+                    className="w-full px-4 py-2.5 bg-[#171a22] border border-zinc-700/80 focus:border-[#17A9C9] focus:ring-4 focus:ring-[#17A9C9]/15 rounded-xl text-xs text-white placeholder-zinc-500 transition-all outline-none"
+                  />
+                </div>
+
+                <div className="w-full pt-2">
+                  <button
+                    type="submit"
+                    disabled={!forgotEmail.includes('@') || isLoading}
+                    className={`w-full flex items-center justify-center gap-3 py-3 rounded-xl transition-all duration-300 ${!forgotEmail.includes('@') || isLoading
+                      ? 'bg-zinc-900/40 border border-zinc-800/80 cursor-not-allowed opacity-80'
+                      : 'bg-gradient-to-r from-[#17A9C9]/25 to-[#17A9C9]/10 hover:from-[#17A9C9]/35 hover:to-[#17A9C9]/15 border border-[#17A9C9]/60 hover:border-[#17A9C9]/80 shadow-[0_0_20px_rgba(23,169,201,0.12)] group cursor-pointer'
+                      }`}
+                  >
+                    {isLoading ? (
+                      <div className="flex items-center gap-2">
+                        <span className="w-4 h-4 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
+                        <span className="text-[12px] font-medium tracking-wide text-cyan-300 uppercase">Sending...</span>
+                      </div>
+                    ) : (
+                      <span className={`text-[12px] tracking-widest uppercase transition-colors duration-300 ${!forgotEmail.includes('@') || isLoading ? 'text-zinc-400 font-light' : 'text-cyan-300 group-hover:text-[#21e8ff] font-medium'}`}>
+                        Send Reset Link
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={closeForgotPassword}
+                  className="w-full flex items-center justify-center gap-1.5 text-[11px] text-zinc-400 hover:text-white transition-all mt-2"
+                >
+                  <ArrowLeft className="w-3 h-3" />
+                  Back to sign in
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
               {isSignUp && (
                 <div className="flex gap-3">
@@ -234,7 +304,7 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
                 {!isSignUp && (
                   <button
                     type="button"
-                    onClick={handleResetPassword}
+                    onClick={openForgotPassword}
                     className="text-[11px] text-zinc-400 hover:text-[#21e8ff] transition-all mt-2 text-left block"
                   >
                     Forgot password?
@@ -266,28 +336,31 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
                 </button>
               </div>
             </form>
+            )}
 
-            {!isSignUp && (
+            {!showForgotPassword && !isSignUp && (
               <div className="mt-5 text-center text-xs">
                 <span className="text-zinc-500 font-light">Can't sign in? </span>
-                <button onClick={handleResetPassword} className="text-zinc-300 hover:text-white font-semibold underline">
+                <button onClick={openForgotPassword} className="text-zinc-300 hover:text-white font-semibold underline">
                   Reset password
                 </button>
               </div>
             )}
           </div>
 
-          <div className="text-center text-xs mt-8">
-            <span className="text-zinc-500 font-light">
-              {isSignUp ? 'Already have an account? ' : "Don't have an account yet? "}
-            </span>
-            <button
-              onClick={() => { setIsSignUp(v => !v); setErrorMsg(''); setSuccessMsg(''); }}
-              className="text-zinc-300 hover:underline font-semibold ml-1"
-            >
-              {isSignUp ? 'Sign in' : 'Sign up'}
-            </button>
-          </div>
+          {!showForgotPassword && (
+            <div className="text-center text-xs mt-8">
+              <span className="text-zinc-500 font-light">
+                {isSignUp ? 'Already have an account? ' : "Don't have an account yet? "}
+              </span>
+              <button
+                onClick={() => { setIsSignUp(v => !v); setErrorMsg(''); setSuccessMsg(''); }}
+                className="text-zinc-300 hover:underline font-semibold ml-1"
+              >
+                {isSignUp ? 'Sign in' : 'Sign up'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* RIGHT PANEL */}
