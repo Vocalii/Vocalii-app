@@ -90,7 +90,10 @@ export default function AuthScreen({ onSignUp, onBack }: Props) {
       return;
     }
     setErrorMsg('');
-    const { error } = await supabase.auth.resetPasswordForEmail(email);
+    // Without redirectTo, Supabase falls back to the project's configured Site URL, which may
+    // not match wherever this is actually running (e.g. a stale dev URL) — pointing it at the
+    // current origin keeps the email link consistent with whatever domain sent it.
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
     if (error) {
       setErrorMsg(error.message);
     } else {

@@ -25,6 +25,7 @@ import { DESTINATIONS } from './data';
 // dependencies (jspdf on ReportsPage, recharts on the weekly-report/dashboard-chart components)
 // that shouldn't block first load for users who never open those tabs.
 const OnboardingFlow = lazy(() => import('./components/onboarding/OnboardingFlow'));
+const ResetPasswordScreen = lazy(() => import('./components/onboarding/ResetPasswordScreen'));
 const LandingPage = lazy(() => import('./components/landing/LandingPage'));
 const DashboardConsistencyChart = lazy(() => import('./components/DashboardConsistencyChart'));
 const ReportsPage = lazy(() => import('./components/ReportsPage'));
@@ -162,6 +163,11 @@ function mapEvent(r: {
 export default function App() {
   // ─── Auth state ────────────────────────────────────────────────────────────
   const [authLoading, setAuthLoading] = useState(true);
+  // True from the moment Supabase fires PASSWORD_RECOVERY (the user followed the "reset
+  // password" email link) until they've actually set a new one — gates every other render so
+  // the recovery session can't just silently drop them into the app with their old password
+  // still unchanged. See ResetPasswordScreen.tsx.
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [onboardingDone, setOnboardingDone] = useState(false);
   // Whether a logged-out visitor has clicked through the landing page into auth/onboarding.
@@ -435,13 +441,21 @@ export default function App() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
-      if (event === 'SIGNED_IN' && session) {
+      if (event === 'PASSWORD_RECOVERY' && session) {
+        // The recovery link just signed them into a valid session under their OLD password —
+        // hold here (ResetPasswordScreen) rather than calling loadUserData/dropping them into
+        // the app, until they've actually set a new one.
+        setUserId(session.user.id);
+        setUserEmail(session.user.email ?? null);
+        setPasswordRecovery(true);
+      } else if (event === 'SIGNED_IN' && session) {
         setUserId(session.user.id);
         setUserEmail(session.user.email ?? null);
         loadUserData(session.user.id);
       } else if (event === 'SIGNED_OUT') {
         setUserId(null);
         setUserEmail(null);
+        setPasswordRecovery(false);
         clearUserData();
         setAuthLoading(false);
       }
@@ -1000,6 +1014,19 @@ export default function App() {
   const isCurrentDestinationFavorited = favoritesList.includes(activeDestination.id);
 
   // ─── Render gates ────────────────────────────────────────────────────────────
+  if (passwordRecovery) {
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#090b0e]" />}>
+        <ResetPasswordScreen
+          onDone={() => {
+            setPasswordRecovery(false);
+            if (userId) loadUserData(userId);
+          }}
+        />
+      </Suspense>
+    );
+  }
+
   if (authLoading) {
     return (
       <div className="min-h-screen bg-[#0d0e11] flex items-center justify-center">
